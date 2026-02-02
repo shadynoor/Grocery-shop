@@ -1,0 +1,5 @@
+Options -Indexes
+<FilesMatch "\.(php|phar|phtml|cgi|pl|asp|aspx|jsp)$">
+  Require all denied
+</FilesMatch>
+Header set X-Content-Type-Options "nosniff"
