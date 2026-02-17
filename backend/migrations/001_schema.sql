@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS orders (
   delivery_name VARCHAR(255) NOT NULL,
   delivery_address TEXT NOT NULL,
   delivery_phone VARCHAR(32) NOT NULL,
+  delivery_email VARCHAR(255) NULL,
   delivery_location_url TEXT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NULL,
@@ -120,3 +121,74 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   changes JSON NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+ALTER TABLE users
+  MODIFY COLUMN role ENUM('user','admin','guest','delivery') NOT NULL DEFAULT 'user';
+
+ALTER TABLE orders
+  ADD COLUMN assigned_delivery_id INT NULL AFTER user_id;
+
+ALTER TABLE orders
+  ADD CONSTRAINT fk_orders_assigned_delivery
+  FOREIGN KEY (assigned_delivery_id) REFERENCES users(id)
+  ON DELETE SET NULL;
+
+CREATE INDEX idx_orders_assigned_delivery_id ON orders (assigned_delivery_id);
+
+
+
+ALTER TABLE users
+  ADD COLUMN status ENUM('active','inactive') NOT NULL DEFAULT 'active' AFTER role,
+  ADD COLUMN last_login_at TIMESTAMP NULL AFTER status,
+  ADD COLUMN avatar_url VARCHAR(500) NULL AFTER last_login_at;
+
+
+
+CREATE TABLE IF NOT EXISTS user_checkout_profiles (
+  user_id INT PRIMARY KEY,
+  shipping_name VARCHAR(255) NOT NULL,
+  shipping_address TEXT NOT NULL,
+  shipping_phone VARCHAR(32) NOT NULL,
+  shipping_email VARCHAR(255) NULL,
+  billing_name VARCHAR(255) NULL,
+  billing_address TEXT NULL,
+  billing_phone VARCHAR(32) NULL,
+  preferred_payment_method ENUM('cod','online') NOT NULL DEFAULT 'cod',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NULL,
+  CONSTRAINT fk_user_checkout_profiles_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS order_status_history (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  order_id INT NOT NULL,
+  stage VARCHAR(64) NOT NULL,
+  note VARCHAR(255) NULL,
+  changed_by VARCHAR(255) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+  INDEX (order_id),
+  INDEX (created_at)
+);
+
+ALTER TABLE orders
+  ADD COLUMN estimated_delivery_at TIMESTAMP NULL AFTER updated_at;
+
+ALTER TABLE products
+  ADD COLUMN pricing_type ENUM('weight','unit') NOT NULL DEFAULT 'weight' AFTER category_id;
+
+
+CREATE TABLE IF NOT EXISTS delivery_settings (
+  id INT PRIMARY KEY,
+  store_lat DECIMAL(10,7) NOT NULL,
+  store_lng DECIMAL(10,7) NOT NULL,
+  price_per_km DECIMAL(10,2) NOT NULL,
+  min_fee DECIMAL(10,2) NOT NULL,
+  free_over_amount DECIMAL(10,2) NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+INSERT INTO delivery_settings (id, store_lat, store_lng, price_per_km, min_fee, free_over_amount)
+VALUES (1, 0, 0, 0, 0, 0)
+ON DUPLICATE KEY UPDATE id = id;
+

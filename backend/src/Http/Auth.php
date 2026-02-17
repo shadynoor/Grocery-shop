@@ -32,4 +32,28 @@ final class Auth {
     }
     return $payload;
   }
+
+  public static function requireUser(): ?array {
+    $payload = self::bearerPayload();
+    if (!$payload || ($payload['role'] ?? '') !== 'user') {
+      http_response_code(401);
+      echo json_encode(['error' => 'unauthorized']);
+      return null;
+    }
+    return $payload;
+  }
+
+  public static function requireDelivery(): ?array {
+    $payload = self::bearerPayload();
+    if (!$payload || ($payload['role'] ?? '') !== 'delivery') {
+      http_response_code(401);
+      echo json_encode(['error' => 'unauthorized']);
+      return null;
+    }
+    return $payload;
+  }
+
+  public static function optionalUser(): ?array {
+    return self::bearerPayload();
+  }
 }

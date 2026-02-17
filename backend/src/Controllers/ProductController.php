@@ -11,21 +11,83 @@ use PDO;
 final class ProductController {
   public function list(): array {
     $pdo = Database::pdo();
-    $stmt = $pdo->query('SELECT p.id, p.name, p.price, COALESCE(pi.url, CONCAT("/uploads/products/", p.id, "/main.jpg")) AS thumbnail_url FROM products p LEFT JOIN product_images pi ON pi.product_id = p.id AND pi.sort_order = 0 WHERE p.deleted_at IS NULL ORDER BY p.id DESC LIMIT 24');
+    $page = max(1, (int)($_GET['page'] ?? 1));
+    $perPage = (int)($_GET['per_page'] ?? 12);
+    if ($perPage <= 0) $perPage = 12;
+    if ($perPage > 100) $perPage = 100;
+    $categoryId = isset($_GET['category_id']) ? (int)$_GET['category_id'] : 0;
+    $categoryIds = [];
+    if (isset($_GET['category_ids'])) {
+      $raw = $_GET['category_ids'];
+      if (is_string($raw)) {
+        foreach (explode(',', $raw) as $part) {
+          $cid = (int)trim($part);
+          if ($cid > 0) {
+            $categoryIds[] = $cid;
+          }
+        }
+      }
+      $categoryIds = array_values(array_unique($categoryIds));
+    }
+    $conds = ['p.deleted_at IS NULL', 'p.available_qty > 0'];
+    $params = [];
+    if ($categoryIds) {
+      $placeholders = implode(',', array_fill(0, count($categoryIds), '?'));
+      $conds[] = 'p.category_id IN (' . $placeholders . ')';
+      $params = array_merge($params, $categoryIds);
+    } elseif ($categoryId > 0) {
+      $conds[] = 'p.category_id = ?';
+      $params[] = $categoryId;
+    }
+    $where = 'WHERE ' . implode(' AND ', $conds);
+    $countSql = 'SELECT COUNT(*) FROM products p ' . $where;
+    $countStmt = $pdo->prepare($countSql);
+    $countStmt->execute($params);
+    $total = (int)$countStmt->fetchColumn();
+    if ($total === 0) {
+      return [
+        'items' => [],
+        'pagination' => [
+          'page' => $page,
+          'perPage' => $perPage,
+          'total' => 0
+        ]
+      ];
+    }
+    $offset = ($page - 1) * $perPage;
+    if ($offset >= $total) {
+      $page = max(1, (int)ceil($total / $perPage));
+      $offset = ($page - 1) * $perPage;
+    }
+    $sql = 'SELECT p.id, p.name, p.price, p.category_id, p.pricing_type, COALESCE(pi.url, CONCAT("/uploads/products/", p.id, "/main.jpg")) AS thumbnail_url
+            FROM products p
+            LEFT JOIN product_images pi ON pi.product_id = p.id AND pi.sort_order = 0
+            ' . $where . ' ORDER BY p.id DESC LIMIT ' . $perPage . ' OFFSET ' . $offset;
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
     $items = [];
     while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
       $items[] = [
         'id' => (int)$row['id'],
         'name' => $row['name'],
         'price' => (float)$row['price'],
+        'category_id' => (int)$row['category_id'],
+        'pricing_type' => $row['pricing_type'] ?? 'weight',
         'thumbnailUrl' => (string)$row['thumbnail_url']
       ];
     }
-    return ['items' => $items];
+    return [
+      'items' => $items,
+      'pagination' => [
+        'page' => $page,
+        'perPage' => $perPage,
+        'total' => $total
+      ]
+    ];
   }
   public function get($id): array {
     $pdo = Database::pdo();
-    $stmt = $pdo->prepare('SELECT p.id, p.name, p.description, p.price, COALESCE(pi.url, CONCAT("/uploads/products/", p.id, "/main.jpg")) AS thumbnail_url FROM products p LEFT JOIN product_images pi ON pi.product_id = p.id AND pi.sort_order = 0 WHERE p.id = ?');
+    $stmt = $pdo->prepare('SELECT p.id, p.name, p.description, p.price, p.pricing_type, COALESCE(pi.url, CONCAT("/uploads/products/", p.id, "/main.jpg")) AS thumbnail_url FROM products p LEFT JOIN product_images pi ON pi.product_id = p.id AND pi.sort_order = 0 WHERE p.id = ?');
     $stmt->execute([ (int)$id ]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$row) { http_response_code(404); return ['error' => 'not_found']; }
@@ -40,6 +102,7 @@ final class ProductController {
       'name' => $row['name'],
       'description' => $row['description'],
       'price' => (float)$row['price'],
+      'pricing_type' => $row['pricing_type'] ?? 'weight',
       'images' => $images,
       'thumbnailUrl' => (string)$row['thumbnail_url']
     ];
@@ -47,7 +110,29 @@ final class ProductController {
   public function adminList(): array {
     if (!Auth::requireAdmin()) return [];
     $pdo = Database::pdo();
-    $stmt = $pdo->query('SELECT p.id, p.name, p.price, p.available_qty, p.category_id, p.deleted_at, COALESCE(pi.url, CONCAT("/uploads/products/", p.id, "/main.jpg")) AS thumbnail_url FROM products p LEFT JOIN product_images pi ON pi.product_id = p.id AND pi.sort_order = 0 ORDER BY p.id DESC');
+    $page = max(1, (int)($_GET['page'] ?? 1));
+    $perPage = (int)($_GET['per_page'] ?? 20);
+    if ($perPage <= 0) $perPage = 20;
+    if ($perPage > 200) $perPage = 200;
+    $countStmt = $pdo->query('SELECT COUNT(*) FROM products');
+    $total = (int)$countStmt->fetchColumn();
+    if ($total === 0) {
+      return [
+        'items' => [],
+        'pagination' => [
+          'page' => $page,
+          'perPage' => $perPage,
+          'total' => 0
+        ]
+      ];
+    }
+    $offset = ($page - 1) * $perPage;
+    if ($offset >= $total) {
+      $page = max(1, (int)ceil($total / $perPage));
+      $offset = ($page - 1) * $perPage;
+    }
+    $stmt = $pdo->prepare('SELECT p.id, p.name, p.price, p.available_qty, p.category_id, p.deleted_at, p.pricing_type, COALESCE(pi.url, CONCAT("/uploads/products/", p.id, "/main.jpg")) AS thumbnail_url FROM products p LEFT JOIN product_images pi ON pi.product_id = p.id AND pi.sort_order = 0 ORDER BY p.id DESC LIMIT ' . $perPage . ' OFFSET ' . $offset);
+    $stmt->execute();
     $items = [];
     while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
       $items[] = [
@@ -55,12 +140,21 @@ final class ProductController {
         'name' => $row['name'],
         'price' => (float)$row['price'],
         'available_qty' => (int)$row['available_qty'],
+        'available_kg' => (int)$row['available_qty'] * 0.25,
         'category_id' => (int)$row['category_id'],
         'deleted_at' => $row['deleted_at'],
+        'pricing_type' => $row['pricing_type'] ?? 'weight',
         'thumbnailUrl' => (string)$row['thumbnail_url'],
       ];
     }
-    return ['items' => $items];
+    return [
+      'items' => $items,
+      'pagination' => [
+        'page' => $page,
+        'perPage' => $perPage,
+        'total' => $total
+      ]
+    ];
   }
   private function validateAndProcessImage(array $file, int $productId): ?string {
     if ($file['error'] !== UPLOAD_ERR_OK) { http_response_code(400); return null; }
@@ -115,15 +209,25 @@ final class ProductController {
     $name = trim((string)($input['name'] ?? ''));
     $description = (string)($input['description'] ?? '');
     $price = (float)($input['price'] ?? 0);
-    $available = (int)($input['available_qty'] ?? 0);
+    $availableKg = (float)($input['available_qty'] ?? 0);
+    $pricingType = (string)($input['pricing_type'] ?? 'weight');
     $category = (int)($input['category_id'] ?? 0);
-    if ($name === '' || $price < 0 || $available < 0 || $category <= 0) {
+    if ($name === '' || $price < 0 || $availableKg < 0 || $category <= 0) {
       http_response_code(422);
       return ['error' => 'validation'];
     }
+    if ($pricingType === 'weight') {
+      if ($availableKg > 0 && fmod($availableKg * 100, 25) !== 0.0) {
+        http_response_code(422);
+        return ['error' => 'invalid_weight'];
+      }
+      $availableUnits = $availableKg > 0 ? (int)round($availableKg / 0.25) : 0;
+    } else {
+      $availableUnits = (int)round($availableKg);
+    }
     $pdo = Database::pdo();
-    $stmt = $pdo->prepare('INSERT INTO products (name, description, price, available_qty, stock_status, category_id, created_at) VALUES (?, ?, ?, ?, ?, ?, NOW())');
-    $stmt->execute([$name, $description, $price, $available, 'in_stock', $category]);
+    $stmt = $pdo->prepare('INSERT INTO products (name, description, price, available_qty, stock_status, category_id, pricing_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())');
+    $stmt->execute([$name, $description, $price, $availableUnits, 'in_stock', $category, $pricingType === 'unit' ? 'unit' : 'weight']);
     $id = (int)$pdo->lastInsertId();
     if ($isMultipart && isset($_FILES['image'])) {
       $thumb = $this->validateAndProcessImage($_FILES['image'], $id);
@@ -142,7 +246,8 @@ final class ProductController {
     $name = trim((string)($input['name'] ?? ''));
     $description = (string)($input['description'] ?? '');
     $price = isset($input['price']) ? (float)$input['price'] : null;
-    $available = isset($input['available_qty']) ? (int)$input['available_qty'] : null;
+    $availableKg = isset($input['available_qty']) ? (float)$input['available_qty'] : null;
+    $pricingType = isset($input['pricing_type']) ? (string)$input['pricing_type'] : null;
     $category = isset($input['category_id']) ? (int)$input['category_id'] : null;
     $pdo = Database::pdo();
     $fields = [];
@@ -150,7 +255,31 @@ final class ProductController {
     if ($name !== '') { $fields[] = 'name = ?'; $vals[] = $name; }
     $fields[] = 'description = ?'; $vals[] = $description;
     if ($price !== null && $price >= 0) { $fields[] = 'price = ?'; $vals[] = $price; }
-    if ($available !== null && $available >= 0) { $fields[] = 'available_qty = ?'; $vals[] = $available; }
+    if ($availableKg !== null) {
+      $currentPricingType = $pricingType;
+      if ($currentPricingType === null) {
+        $currentPricingType = 'weight';
+      }
+      if ($currentPricingType === 'weight') {
+        if ($availableKg < 0 || fmod($availableKg * 100, 25) !== 0.0) {
+          http_response_code(422);
+          return ['error' => 'invalid_weight'];
+        }
+        $availableUnits = (int)round($availableKg / 0.25);
+      } else {
+        if ($availableKg < 0) {
+          http_response_code(422);
+          return ['error' => 'invalid_units'];
+        }
+        $availableUnits = (int)round($availableKg);
+      }
+      $fields[] = 'available_qty = ?';
+      $vals[] = $availableUnits;
+    }
+    if ($pricingType !== null) {
+      $fields[] = 'pricing_type = ?';
+      $vals[] = $pricingType === 'unit' ? 'unit' : 'weight';
+    }
     if ($category !== null && $category > 0) { $fields[] = 'category_id = ?'; $vals[] = $category; }
     $fields[] = 'updated_at = NOW()';
     $sql = 'UPDATE products SET '.implode(', ', $fields).' WHERE id = ?';
